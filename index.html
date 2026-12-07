@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="ca">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Una ciutat al món</title>
+<link rel="icon" type="image/svg+xml" href="https://albertsaragossa.github.io/icons/ciutat-al-mon.svg">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  html,body{height:100%;margin:0;font-family:system-ui,sans-serif}
+  #bar{position:absolute;z-index:1000;top:8px;left:8px;right:8px;display:flex;gap:6px;flex-wrap:wrap;
+       background:rgba(255,255,255,.92);padding:8px;border-radius:10px;box-shadow:0 2px 8px #0004;
+       max-width:560px}
+  #bar input{flex:1;min-width:140px;padding:8px;font-size:16px;border:1px solid #888;border-radius:6px}
+  #bar button{padding:8px 10px;font-size:15px;border:0;border-radius:6px;background:#1a6fd4;color:#fff}
+  #bar button.sec{background:#555}
+  #info{width:100%;font-size:14px;color:#222}
+  #map{height:100%}
+  .leaflet-container{background:#222}
+</style>
+</head>
+<body>
+<div id="bar">
+  <input id="q" placeholder="Ciutat o zona (ex.: Barcelona)" autocomplete="off">
+  <button id="go">Cerca</button>
+  <button id="home" class="sec">Tornar</button>
+  <div id="info">Cerca un lloc i arrossega'n la silueta.</div>
+</div>
+<div id="map"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const map = L.map('map', {zoomControl:false}).setView([41.39, 2.17], 11);
+L.control.zoom({position:'bottomright'}).addTo(map);
+L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+  {maxZoom:18, attribution:'Imatges © Esri'}).addTo(map);
+
+const M = 111320; // metres per grau de latitud
+let polys = [], origin = null, center = null, layer = null, areaKm2 = 0, name = '';
+const info = document.getElementById('info');
+
+function toLL(p){ return L.latLng(center.lat + p[1]/M, center.lng + p[0]/(M*Math.cos(center.lat*Math.PI/180))); }
+function latlngs(){ return polys.map(pl => pl.map(r => r.map(toLL))); }
+
+function load(geo, label){
+  const raw = geo.type === 'Polygon' ? [geo.coordinates] : geo.coordinates;
+  let minX=180,maxX=-180,minY=90,maxY=-90;
+  raw.forEach(pl => pl[0].forEach(c => { minX=Math.min(minX,c[0]);maxX=Math.max(maxX,c[0]);minY=Math.min(minY,c[1]);maxY=Math.max(maxY,c[1]); }));
+  origin = L.latLng((minY+maxY)/2, (minX+maxX)/2);
+  center = L.latLng(origin.lat, origin.lng);
+  const k = M*Math.cos(origin.lat*Math.PI/180);
+  polys = raw.map(pl => pl.map(r => r.map(c => [(c[0]-origin.lng)*k, (c[1]-origin.lat)*M])));
+  areaKm2 = 0;
+  polys.forEach(pl => pl.forEach((r,i) => {
+    let s = 0;
+    for (let j=0;j<r.length-1;j++) s += r[j][0]*r[j+1][1]-r[j+1][0]*r[j][1];
+    areaKm2 += (i===0?1:-1)*Math.abs(s)/2/1e6;
+  }));
+  name = label;
+  if (layer) map.removeLayer(layer);
+  layer = L.polygon(latlngs(), {color:'#ffd400', weight:3, fillColor:'#ffd400', fillOpacity:.3}).addTo(map);
+  map.fitBounds(layer.getBounds(), {padding:[30,30]});
+  enableDrag();
+  info.textContent = name.split(',')[0] + ' · ' + areaKm2.toFixed(1) + ' km² · silueta bloquejada: arrossega-la.';
+}
+
+function enableDrag(){
+  const el = layer.getElement();
+  el.style.cursor = 'move'; el.style.touchAction = 'none';
+  let offset = null;
+  el.addEventListener('pointerdown', e => {
+    e.preventDefault(); e.stopPropagation();
+    const ll = map.mouseEventToLatLng(e);
+    offset = [center.lat-ll.lat, center.lng-ll.lng];
+    map.dragging.disable();
+  });
+  window.addEventListener('pointermove', e => {
+    if (!offset) return;
+    const ll = map.mouseEventToLatLng(e);
+    center = L.latLng(ll.lat+offset[0], ll.lng+offset[1]);
+    layer.setLatLngs(latlngs());
+  });
+  window.addEventListener('pointerup', () => { if (offset){ offset=null; map.dragging.enable(); } });
+}
+
+async function search(){
+  const q = document.getElementById('q').value.trim();
+  if (!q) return;
+  info.textContent = 'Cercant…';
+  try {
+    const r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&polygon_geojson=1&limit=5&accept-language=ca&q=' + encodeURIComponent(q));
+    const d = await r.json();
+    const hit = d.find(x => x.geojson && /Polygon/.test(x.geojson.type));
+    if (!hit) { info.textContent = 'No s\'ha trobat cap contorn per a aquest lloc.'; return; }
+    load(hit.geojson, hit.display_name);
+  } catch (e) { info.textContent = 'Error de connexió. Torna-ho a provar.'; }
+}
+document.getElementById('go').onclick = search;
+document.getElementById('q').addEventListener('keydown', e => { if (e.key==='Enter') search(); });
+document.getElementById('home').onclick = () => {
+  if (!layer) return;
+  center = L.latLng(origin.lat, origin.lng); layer.setLatLngs(latlngs()); map.fitBounds(layer.getBounds());
+};
+</script>
+</body>
+</html>
