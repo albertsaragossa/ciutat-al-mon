@@ -1,21 +1,23 @@
 # Una ciutat al món
 
-Aplicació web per cercar una ciutat o zona sobre un mapa aeri, bloquejar-ne la silueta i arrossegar-la a qualsevol altre lloc del món per comparar-ne la mida amb altres territoris.
+Aplicació web per cercar ciutats o zones sobre un mapa aeri, bloquejar-ne la silueta i arrossegar-la a qualsevol altre lloc del món per comparar-ne la mida amb altres territoris.
 
-## Com funciona
+## Funcions
 
-1. Escriu el nom d'un lloc i prem **Cerca**.
-2. Apareix el contorn sobre la vista aèria (Esri World Imagery) i se'n mostra la superfície en km².
-3. Arrossega la silueta a qualsevol punt del mapa. Es conserva la mida real (es corregeix la deformació per latitud).
-4. **Tornar** la porta de nou al lloc original.
-
-- La icona es carrega del repositori principal: `https://albertsaragossa.github.io/icons/ciutat-al-mon.svg`.
+- Cerca de ciutats i zones, sempre visible a la part superior.
+- Diverses siluetes alhora, cadascuna amb el seu color i la superfície en km².
+- Panell per activar o desactivar cada ciutat, centrar-s'hi, tornar-la al lloc original o eliminar-la.
+- Contorn original discontinu per veure d'on ve cada silueta.
+- Capes de mapa: aèria, mapa polític i fosc, amb etiquetes de ciutats i límits administratius opcionals.
+- Control de transparència del farcit i opció d'afegir les noves ciutats al centre de la vista.
+- La mida real es manté en moure la silueta (es corregeix la deformació per latitud).
 
 ## Tecnologia
 
 - HTML, CSS i JavaScript en un sol fitxer
 - [Leaflet](https://leafletjs.com/) per al mapa
 - Nominatim (OpenStreetMap) per obtenir els contorns
+- Icona al repositori principal: `https://albertsaragossa.github.io/icons/ciutat-al-mon.svg`
 
 ## Publicació a GitHub Pages
 

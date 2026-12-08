@@ -8,98 +8,146 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
   html,body{height:100%;margin:0;font-family:system-ui,sans-serif}
-  #bar{position:absolute;z-index:1000;top:8px;left:8px;right:8px;display:flex;gap:6px;flex-wrap:wrap;
-       background:rgba(255,255,255,.92);padding:8px;border-radius:10px;box-shadow:0 2px 8px #0004;
-       max-width:560px}
-  #bar input{flex:1;min-width:140px;padding:8px;font-size:16px;border:1px solid #888;border-radius:6px}
-  #bar button{padding:8px 10px;font-size:15px;border:0;border-radius:6px;background:#1a6fd4;color:#fff}
-  #bar button.sec{background:#555}
-  #info{width:100%;font-size:14px;color:#222}
-  #map{height:100%}
-  .leaflet-container{background:#222}
+  #map{height:100%;background:#222}
+  #hud{position:absolute;z-index:1000;top:8px;left:8px;right:8px;max-width:420px;display:flex;flex-direction:column;gap:6px}
+  .box{background:rgba(255,255,255,.93);border-radius:10px;box-shadow:0 2px 8px #0005;padding:8px;font-size:14px;color:#222}
+  #search{display:flex;gap:6px}
+  #search input{flex:1;min-width:0;padding:8px;font-size:16px;border:1px solid #888;border-radius:6px}
+  button{padding:7px 10px;font-size:15px;border:0;border-radius:6px;background:#1a6fd4;color:#fff;cursor:pointer}
+  button.sec{background:#666}
+  #msg{margin-top:6px;color:#444}
+  #panel{max-height:42vh;overflow:auto}
+  #panel.hide{display:none}
+  .opts{display:flex;flex-wrap:wrap;gap:4px 12px;margin-bottom:6px}
+  .opts label{white-space:nowrap}
+  .city{display:flex;align-items:center;gap:6px;padding:5px 0;border-top:1px solid #ddd}
+  .dot{width:14px;height:14px;border-radius:50%;flex:none;border:2px solid #fff;box-shadow:0 0 0 1px #0006}
+  .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .nm small{color:#555}
+  .city button{padding:4px 8px;font-size:14px;background:#555}
+  .off .nm{opacity:.45}
 </style>
 </head>
 <body>
-<div id="bar">
-  <input id="q" placeholder="Ciutat o zona (ex.: Barcelona)" autocomplete="off">
-  <button id="go">Cerca</button>
-  <button id="home" class="sec">Tornar</button>
-  <div id="info">Cerca un lloc i arrossega'n la silueta.</div>
-</div>
 <div id="map"></div>
+<div id="hud">
+  <div class="box">
+    <div id="search">
+      <input id="q" placeholder="Ciutat o zona (ex.: Barcelona)" autocomplete="off">
+      <button id="go">Cerca</button>
+      <button id="tog" class="sec" title="Mostra o amaga el panell">☰</button>
+    </div>
+    <div id="msg">Cerca un lloc i arrossega'n la silueta.</div>
+  </div>
+  <div id="panel" class="box">
+    <div class="opts">
+      <label><input type="checkbox" id="ghost" checked> Contorn original</label>
+      <label><input type="checkbox" id="atc"> Afegeix al centre de la vista</label>
+      <label>Farcit <input type="range" id="op" min="0" max="80" value="30" style="width:80px;vertical-align:middle"></label>
+    </div>
+    <div id="list"></div>
+  </div>
+</div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
+const M = 111320, COLORS = ['#ffd400','#ff4d4d','#38e07b','#c77dff','#ff9f1c','#00d1ff'];
+const $ = id => document.getElementById(id);
+const cities = []; let drag = null, n = 0;
+
 const map = L.map('map', {zoomControl:false}).setView([41.39, 2.17], 11);
 L.control.zoom({position:'bottomright'}).addTo(map);
-L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-  {maxZoom:18, attribution:'Imatges © Esri'}).addTo(map);
+const aerial = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {maxZoom:18, attribution:'Imatges © Esri'}).addTo(map);
+const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, attribution:'© OpenStreetMap'});
+const dark = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png', {maxZoom:19, attribution:'© OpenStreetMap, © CARTO'});
+const labels = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {maxZoom:18}).addTo(map);
+L.control.layers({'Aèria':aerial, 'Mapa polític':osm, 'Fosc':dark}, {'Etiquetes i límits':labels}, {position:'bottomleft'}).addTo(map);
 
-const M = 111320; // metres per grau de latitud
-let polys = [], origin = null, center = null, layer = null, areaKm2 = 0, name = '';
-const info = document.getElementById('info');
-
-function toLL(p){ return L.latLng(center.lat + p[1]/M, center.lng + p[0]/(M*Math.cos(center.lat*Math.PI/180))); }
-function latlngs(){ return polys.map(pl => pl.map(r => r.map(toLL))); }
-
-function load(geo, label){
-  const raw = geo.type === 'Polygon' ? [geo.coordinates] : geo.coordinates;
-  let minX=180,maxX=-180,minY=90,maxY=-90;
-  raw.forEach(pl => pl[0].forEach(c => { minX=Math.min(minX,c[0]);maxX=Math.max(maxX,c[0]);minY=Math.min(minY,c[1]);maxY=Math.max(maxY,c[1]); }));
-  origin = L.latLng((minY+maxY)/2, (minX+maxX)/2);
-  center = L.latLng(origin.lat, origin.lng);
-  const k = M*Math.cos(origin.lat*Math.PI/180);
-  polys = raw.map(pl => pl.map(r => r.map(c => [(c[0]-origin.lng)*k, (c[1]-origin.lat)*M])));
-  areaKm2 = 0;
-  polys.forEach(pl => pl.forEach((r,i) => {
-    let s = 0;
-    for (let j=0;j<r.length-1;j++) s += r[j][0]*r[j+1][1]-r[j+1][0]*r[j][1];
-    areaKm2 += (i===0?1:-1)*Math.abs(s)/2/1e6;
-  }));
-  name = label;
-  if (layer) map.removeLayer(layer);
-  layer = L.polygon(latlngs(), {color:'#ffd400', weight:3, fillColor:'#ffd400', fillOpacity:.3}).addTo(map);
-  map.fitBounds(layer.getBounds(), {padding:[30,30]});
-  enableDrag();
-  info.textContent = name.split(',')[0] + ' · ' + areaKm2.toFixed(1) + ' km² · silueta bloquejada: arrossega-la.';
+function pts(c, ctr){
+  const k = M*Math.cos(ctr.lat*Math.PI/180);
+  return c.polys.map(pl => pl.map(r => r.map(p => L.latLng(ctr.lat+p[1]/M, ctr.lng+p[0]/k))));
 }
+function style(c){ return {color:c.color, weight:3, fillColor:c.color, fillOpacity:$('op').value/100}; }
 
-function enableDrag(){
-  const el = layer.getElement();
+function show(c){
+  [c.layer, c.ghost].forEach(l => map.removeLayer(l));
+  if (!c.visible) return;
+  c.ghost.setLatLngs(pts(c, c.origin));
+  if ($('ghost').checked) c.ghost.addTo(map);
+  c.layer.addTo(map);
+  const el = c.layer.getElement();
   el.style.cursor = 'move'; el.style.touchAction = 'none';
-  let offset = null;
   el.addEventListener('pointerdown', e => {
     e.preventDefault(); e.stopPropagation();
     const ll = map.mouseEventToLatLng(e);
-    offset = [center.lat-ll.lat, center.lng-ll.lng];
-    map.dragging.disable();
+    drag = {c, d:[c.center.lat-ll.lat, c.center.lng-ll.lng]};
+    map.dragging.disable(); c.layer.bringToFront();
   });
-  window.addEventListener('pointermove', e => {
-    if (!offset) return;
-    const ll = map.mouseEventToLatLng(e);
-    center = L.latLng(ll.lat+offset[0], ll.lng+offset[1]);
-    layer.setLatLngs(latlngs());
+}
+window.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const ll = map.mouseEventToLatLng(e), c = drag.c;
+  c.center = L.latLng(ll.lat+drag.d[0], ll.lng+drag.d[1]);
+  c.layer.setLatLngs(pts(c, c.center));
+});
+['pointerup','pointercancel'].forEach(t => window.addEventListener(t, () => { if (drag){ drag = null; map.dragging.enable(); } }));
+
+function add(geo, label){
+  const raw = geo.type === 'Polygon' ? [geo.coordinates] : geo.coordinates;
+  let a=180,b=-180,c1=90,d=-90;
+  raw.forEach(pl => pl[0].forEach(p => { a=Math.min(a,p[0]); b=Math.max(b,p[0]); c1=Math.min(c1,p[1]); d=Math.max(d,p[1]); }));
+  const origin = L.latLng((c1+d)/2, (a+b)/2), k = M*Math.cos(origin.lat*Math.PI/180);
+  const c = {name:label.split(',')[0], origin, visible:true, color:COLORS[n++ % COLORS.length], area:0,
+    polys: raw.map(pl => pl.map(r => r.map(p => [(p[0]-origin.lng)*k, (p[1]-origin.lat)*M])))};
+  c.polys.forEach(pl => pl.forEach((r,i) => {
+    let s = 0; for (let j=0;j<r.length-1;j++) s += r[j][0]*r[j+1][1]-r[j+1][0]*r[j][1];
+    c.area += (i===0?1:-1)*Math.abs(s)/2/1e6;
+  }));
+  const center = ($('atc').checked && cities.length) ? map.getCenter() : origin;
+  c.center = L.latLng(center.lat, center.lng);
+  c.layer = L.polygon(pts(c, c.center), style(c));
+  c.ghost = L.polygon(pts(c, origin), {color:c.color, weight:2, dashArray:'6 6', fill:false, interactive:false});
+  cities.push(c); show(c); render();
+  if (c.center === center || !$('atc').checked || cities.length === 1) map.fitBounds(c.layer.getBounds(), {padding:[30,30]});
+}
+
+function render(){
+  const list = $('list'); list.textContent = '';
+  cities.forEach((c,i) => {
+    const row = document.createElement('div'); row.className = 'city' + (c.visible ? '' : ' off');
+    const cb = document.createElement('input'); cb.type='checkbox'; cb.checked=c.visible;
+    cb.onchange = () => { c.visible = cb.checked; show(c); render(); };
+    const dot = document.createElement('span'); dot.className='dot'; dot.style.background=c.color;
+    const nm = document.createElement('span'); nm.className='nm';
+    nm.textContent = c.name + ' '; const sm = document.createElement('small'); sm.textContent = c.area.toFixed(1)+' km²'; nm.append(sm);
+    const mk = (t, title, f) => { const b = document.createElement('button'); b.textContent=t; b.title=title; b.onclick=f; return b; };
+    row.append(cb, dot, nm,
+      mk('⌖','Centra la vista a la silueta', () => { if (c.visible) map.fitBounds(c.layer.getBounds(), {padding:[30,30]}); }),
+      mk('↩','Torna al lloc original', () => { c.center = L.latLng(c.origin.lat, c.origin.lng); c.layer.setLatLngs(pts(c, c.center)); }),
+      mk('✕','Elimina', () => { map.removeLayer(c.layer); map.removeLayer(c.ghost); cities.splice(i,1); render(); }));
+    list.append(row);
   });
-  window.addEventListener('pointerup', () => { if (offset){ offset=null; map.dragging.enable(); } });
+  if (!cities.length) list.textContent = 'Encara no hi ha cap ciutat.';
 }
 
 async function search(){
-  const q = document.getElementById('q').value.trim();
-  if (!q) return;
-  info.textContent = 'Cercant…';
+  const q = $('q').value.trim(); if (!q) return;
+  $('msg').textContent = 'Cercant…';
   try {
     const r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&polygon_geojson=1&limit=5&accept-language=ca&q=' + encodeURIComponent(q));
     const d = await r.json();
     const hit = d.find(x => x.geojson && /Polygon/.test(x.geojson.type));
-    if (!hit) { info.textContent = 'No s\'ha trobat cap contorn per a aquest lloc.'; return; }
-    load(hit.geojson, hit.display_name);
-  } catch (e) { info.textContent = 'Error de connexió. Torna-ho a provar.'; }
+    if (!hit) { $('msg').textContent = "No s'ha trobat cap contorn per a aquest lloc."; return; }
+    add(hit.geojson, hit.display_name);
+    $('msg').textContent = hit.display_name.split(',')[0] + ' afegida. Arrossega la silueta.';
+    $('q').value = '';
+  } catch (e) { $('msg').textContent = 'Error de connexió. Torna-ho a provar.'; }
 }
-document.getElementById('go').onclick = search;
-document.getElementById('q').addEventListener('keydown', e => { if (e.key==='Enter') search(); });
-document.getElementById('home').onclick = () => {
-  if (!layer) return;
-  center = L.latLng(origin.lat, origin.lng); layer.setLatLngs(latlngs()); map.fitBounds(layer.getBounds());
-};
+$('go').onclick = search;
+$('q').addEventListener('keydown', e => { if (e.key === 'Enter') search(); });
+$('tog').onclick = () => $('panel').classList.toggle('hide');
+$('ghost').onchange = () => cities.forEach(show);
+$('op').oninput = () => cities.forEach(c => c.layer.setStyle({fillOpacity:$('op').value/100}));
+render();
 </script>
 </body>
 </html>
